@@ -1,4 +1,5 @@
 FROM python:3.12.11-slim-bookworm
+LABEL io.patchwork.runtime="python"
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1

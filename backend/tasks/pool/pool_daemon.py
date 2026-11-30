@@ -1,4 +1,6 @@
 import sys
+if __name__ == "__main__":
+    raise SystemExit("Standalone pool daemon retired. Run python -m lifecycle; never run both lifecycle managers.")
 import os
 
 _file_path = os.path.abspath(__file__.rstrip("\\/"))

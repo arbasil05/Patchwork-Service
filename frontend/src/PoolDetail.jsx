@@ -270,9 +270,10 @@ export default function PoolDetail({ name, onNavigate }) {
                 </div>
               </div>
               <div>
-                <div className="meta-key">Occupied (Busy)</div>
+                <div className="meta-key">In use or awaiting destruction</div>
                 <div style={{ fontSize: '16px', fontWeight: 600, color: pool.occupied > 0 ? '#856404' : '#888', marginTop: '2px' }}>
                   {pool.occupied}
+                  {pool.quarantined > 0 && <span> ({pool.quarantined} quarantined)</span>}
                 </div>
               </div>
               <div>

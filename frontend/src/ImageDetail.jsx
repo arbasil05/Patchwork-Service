@@ -9,6 +9,7 @@ import {
   searchPypi,
 } from './api';
 import { cleanLog } from './utils/logCleaner';
+import TestingConfiguration, { ApplicationDependencies, BuildContextPreview } from './ImageTesting';
 
 export default function ImageDetail({ name, onNavigate }) {
   const [image, setImage] = useState(null);
@@ -158,6 +159,8 @@ export default function ImageDetail({ name, onNavigate }) {
       setImage(data);
       setSelectedPkg(null);
       setSelectedVersion('');
+      setPreviewData(null);
+      setShowPreview(false);
     }
   };
 
@@ -174,6 +177,8 @@ export default function ImageDetail({ name, onNavigate }) {
       setDepError(err);
     } else {
       setImage(data);
+      setPreviewData(null);
+      setShowPreview(false);
     }
   };
 
@@ -313,35 +318,14 @@ export default function ImageDetail({ name, onNavigate }) {
       </div>
 
       {/* ── Section 2: Dependencies ──────────────────────────────────────── */}
+      <TestingConfiguration image={image} />
+
       <div className="card">
-        <h2 className="card-title">Dependencies</h2>
+        <h2 className="card-title">Application Dependencies</h2>
 
         {depError && <div className="msg-error">{depError}</div>}
 
-        {(!image.dependencies || image.dependencies.length === 0) ? (
-          <p style={{ color: '#888', fontSize: '14px', marginBottom: '1.25rem' }}>
-            No dependencies added yet.
-          </p>
-        ) : (
-          <ul className="dep-list">
-            {image.dependencies.map((dep) => (
-              <li key={dep.name} className="dep-item">
-                <div>
-                  <span className="dep-name">{dep.name}</span>
-                  <span className="dep-version">v{dep.version}</span>
-                </div>
-                <button
-                  className="btn btn-danger"
-                  style={{ padding: '0.25rem 0.6rem', fontSize: '13px' }}
-                  onClick={() => handleRemoveDependency(dep.name)}
-                  disabled={removingDep === dep.name}
-                >
-                  {removingDep === dep.name ? 'Removing…' : 'Remove'}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <ApplicationDependencies image={image} removingDep={removingDep} onRemove={handleRemoveDependency} />
 
         {/* Add Dependency Search Box */}
         <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #eee' }}>
@@ -529,21 +513,7 @@ export default function ImageDetail({ name, onNavigate }) {
           <div style={{ marginBottom: '1.5rem', padding: '1rem', background: '#fafafa', borderRadius: '4px', border: '1px solid #eee' }}>
             <h3 style={{ fontSize: '14px', margin: '0 0 0.5rem', color: '#444' }}>Build Context Preview</h3>
             {previewError && <div className="msg-error">{previewError}</div>}
-            {previewData && (
-              <div>
-                <label className="form-label" style={{ marginTop: '0.5rem' }}>
-                  Dockerfile
-                </label>
-                <pre className="preview-block">{previewData.dockerfile}</pre>
-
-                <label className="form-label" style={{ marginTop: '0.75rem' }}>
-                  {previewData.dependency_file_name || 'Dependencies file'}
-                </label>
-                <pre className="preview-block">
-                  {previewData.dependency_file_content || '# (No dependencies)'}
-                </pre>
-              </div>
-            )}
+            {previewData && <BuildContextPreview context={previewData} />}
           </div>
         )}
 

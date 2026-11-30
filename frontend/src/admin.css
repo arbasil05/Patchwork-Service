@@ -537,6 +537,27 @@
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+.testing-details {
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+  gap: 0.85rem 1.25rem;
+  font-size: 14px;
+}
+
+.testing-details dt { color: #666; font-weight: 600; }
+.testing-details dd { margin: 0; overflow-wrap: anywhere; }
+.testing-packages { list-style: none; margin: 0; padding: 0; }
+.testing-packages li + li { margin-top: 0.5rem; }
+.testing-note { color: #666; font-size: 13px; line-height: 1.6; }
+.testing-command { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.testing-badge { color: #155724; background: #d4edda; border-radius: 3px; padding: 2px 6px; font-size: 11px; margin-left: 6px; }
+.preview-file-name { font-size: 13px; margin: 1rem 0 0.5rem; color: #555; }
+
+@media (max-width: 640px) {
+  .testing-details { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .testing-details dd { margin-bottom: 0.75rem; }
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.4; }

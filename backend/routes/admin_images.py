@@ -14,6 +14,7 @@ from storage.image_defs import (
 from services.npm_lookup import search_npm_package, NpmLookupError
 from services.pypi_lookup import search_pypi_package, PypiLookupError
 from services.image_build import generate_build_context
+from services.image_testing import is_builtin_dependency
 
 from rq import Queue
 from redis import Redis
@@ -81,6 +82,8 @@ async def add_dependency(name: str, dependency: DependencyAdd, admin: str = Depe
     pkg_name = dependency.name
     pkg_version = dependency.version
     version_was_explicit = pkg_version is not None
+    if is_builtin_dependency(image_def, pkg_name):
+        raise HTTPException(status_code=409, detail="This testing dependency is built in and version-managed automatically.")
     
     # 1. Validate package name format and look up in registry
     if runtime == "node":
@@ -159,6 +162,8 @@ def remove_dependency(name: str, package_name: str, admin: str = Depends(get_cur
         
     pkg_name = urllib.parse.unquote(package_name)
     runtime = image_def.get("runtime")
+    if is_builtin_dependency(image_def, pkg_name):
+        raise HTTPException(status_code=409, detail="Built-in testing dependencies cannot be removed.")
     
     # Validate package name
     if runtime == "node" and not NPM_NAME_REGEX.match(pkg_name):

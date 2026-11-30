@@ -3,9 +3,8 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from storage.image_defs import get_image_def, update_image_def
-from services.image_build import build_image
+from lifecycle.client import build_image
 import logging
-import docker
 
 def run_image_build(image_name: str):
     logging.info(f"Starting build job for image: {image_name}")
@@ -13,8 +12,6 @@ def run_image_build(image_name: str):
     if not image_def:
         logging.error(f"Image definition '{image_name}' not found")
         return
-
-    old_image_tag = image_def.get("image_tag")
 
     # Mark as building before we touch Docker so the handler guard works.
     image_def = update_image_def(image_name, {"status": "building"})
@@ -32,17 +29,12 @@ def run_image_build(image_name: str):
         if build_result["success"]:
             new_image_tag = build_result["image_tag"]
             update_data["image_tag"] = new_image_tag
+            # Snapshot only tools actually present in this successful build.
+            update_data["built_testing"] = build_result["testing"]
 
-            # Cleanup old image if the tag changed
-            if old_image_tag and old_image_tag != new_image_tag:
-                try:
-                    client = docker.from_env()
-                    client.images.remove(old_image_tag, force=False)
-                    logging.info(f"Successfully removed old image tag: {old_image_tag}")
-                except docker.errors.APIError as e:
-                    logging.warning(f"Could not remove old image tag {old_image_tag}: {e}")
-                except Exception as e:
-                    logging.warning(f"Unexpected error removing old image tag {old_image_tag}: {e}")
+            # The controller owns image cleanup; workers never receive a generic
+            # remove operation. Preserve old images until controller GC verifies
+            # that no pool/lifecycle record references them.
 
         update_image_def(image_name, update_data)
         logging.info(

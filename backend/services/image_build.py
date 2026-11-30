@@ -3,12 +3,14 @@ import re
 import os
 import shutil
 import tempfile
-import time
 import docker
 import hashlib
+from services.image_testing import get_testing_config, get_application_dependencies
 
 PYTHON_BASELINE_DOCKERFILE = """\
 FROM python:3.12.11-slim-bookworm
+
+LABEL io.patchwork.runtime="python"
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -22,6 +24,10 @@ RUN apt-get update && \\
 COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
+
+COPY pytest.ini /opt/patchwork/pytest.ini
+COPY testing.json /opt/patchwork/testing.json
+ENV PYTEST_ADDOPTS="-c /opt/patchwork/pytest.ini --rootdir=/workspace"
 
 WORKDIR /workspace
 
@@ -38,18 +44,25 @@ CMD ["tail", "-f", "/dev/null"]
 NODE_BASELINE_DOCKERFILE = """\
 FROM node:22-bookworm-slim
 
+LABEL io.patchwork.runtime="node"
+LABEL io.patchwork.workspace-layout="2"
+
 ENV NODE_ENV=development
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 
 RUN useradd --create-home --shell /bin/bash runner
 
-WORKDIR /workspace
+WORKDIR /opt/patchwork/node
 
 COPY package.json ./
 
-RUN npm install --omit=optional && \\
-    npm cache clean --force && \\
-    chown -R runner:runner /workspace
+RUN npm install --include=dev --omit=optional && \\
+    npm cache clean --force
+
+COPY jest.config.cjs /opt/patchwork/jest.config.cjs
+COPY testing.json /opt/patchwork/testing.json
+
+WORKDIR /workspace
 
 USER runner
 
@@ -70,7 +83,8 @@ def generate_requirements_txt(dependencies: list[dict]) -> str:
         
     return "\n".join(lines) + "\n"
 
-def generate_package_json(dependencies: list[dict], image_name: str) -> str:
+def generate_package_json(dependencies: list[dict], image_name: str,
+                          testing_dependencies: list[dict] | None = None) -> str:
     """Produces a minimal valid package.json string."""
     sanitized_name = re.sub(r'[^a-z0-9-]', '', image_name.lower()) or "patchwork-node-env"
     
@@ -85,7 +99,9 @@ def generate_package_json(dependencies: list[dict], image_name: str) -> str:
         "name": sanitized_name,
         "version": "1.0.0",
         "description": f"Auto-generated environment for {image_name}",
-        "dependencies": deps_dict
+        "dependencies": deps_dict,
+        "devDependencies": {dep["name"]: dep["version"] for dep in (testing_dependencies or [])},
+        "scripts": {"test": "jest --runInBand --config=/opt/patchwork/jest.config.cjs"},
     }
     
     return json.dumps(package_json, indent=2)
@@ -106,16 +122,33 @@ def generate_build_context(image_def: dict) -> dict:
     """
     runtime = image_def.get("runtime")
     name = image_def.get("name", "unknown")
-    dependencies = image_def.get("dependencies", [])
+    testing = get_testing_config(image_def)
+    dependencies = get_application_dependencies(image_def)
+    extra_files = {"testing.json": json.dumps(testing, indent=2, sort_keys=True) + "\n"}
     
     dockerfile_content = get_baseline_dockerfile(runtime)
     
     if runtime == "python":
         dep_file_name = "requirements.txt"
-        dep_file_content = generate_requirements_txt(dependencies)
+        combined = sorted(dependencies + testing["dependencies"], key=lambda dep: dep["name"])
+        dep_file_content = generate_requirements_txt(combined)
+        # The pool overlays /workspace with tmpfs. Keep configuration in the
+        # read-only image and explicitly keep discovery/imports in /workspace.
+        extra_files["pytest.ini"] = (
+            "[pytest]\nminversion = 8.4\n"
+            "testpaths = /workspace\npythonpath = /workspace\n"
+            "cache_dir = /tmp/patchwork-pytest\naddopts = -ra\n"
+        )
     elif runtime == "node":
         dep_file_name = "package.json"
-        dep_file_content = generate_package_json(dependencies, name)
+        dep_file_content = generate_package_json(dependencies, name, testing["dependencies"])
+        extra_files["jest.config.cjs"] = (
+            "module.exports = {\n"
+            "  rootDir: '/workspace',\n"
+            "  testEnvironment: 'node',\n"
+            "  cacheDirectory: '/tmp/patchwork-jest',\n"
+            "};\n"
+        )
     else:
         raise ValueError(f"Unknown runtime: {runtime}")
         
@@ -123,23 +156,18 @@ def generate_build_context(image_def: dict) -> dict:
         "dockerfile": dockerfile_content,
         "dependency_file_name": dep_file_name,
         "dependency_file_content": dep_file_content,
-        "extra_files": {}
+        "extra_files": extra_files,
+        "testing": testing,
     }
 
-def compute_image_content_hash(image_def: dict) -> str:
+def compute_image_content_hash(image_def: dict, context_data: dict | None = None) -> str:
     """
-    Computes a deterministic hash based on the definition's runtime and dependencies.
-    Order of dependencies does not affect the hash.
+    Hash the exact generated context (templates, manifests, configs and commands).
+    Excludes mutable build state, timestamps, logs and temporary paths.
     """
-    runtime = image_def.get("runtime")
-    dependencies = image_def.get("dependencies", [])
-    
-    # Sort dependencies by name to ensure consistent hashing
-    sorted_deps = sorted(dependencies, key=lambda x: x.get("name", ""))
-    
     hash_payload = {
-        "runtime": runtime,
-        "dependencies": sorted_deps
+        "runtime": image_def.get("runtime"),
+        "context": context_data if context_data is not None else generate_build_context(image_def),
     }
     
     json_str = json.dumps(hash_payload, sort_keys=True)
@@ -156,7 +184,7 @@ def build_image(image_def: dict) -> dict:
     
     name = image_def.get("name", "unknown")
     sanitized_name = re.sub(r'[^a-z0-9-]', '', name.lower()) or "patchwork-image"
-    content_hash = compute_image_content_hash(image_def)
+    content_hash = compute_image_content_hash(image_def, context_data)
     image_tag = f"patchwork/{sanitized_name}:{content_hash}"
     
     # Check if image already exists to avoid redundant rebuilds
@@ -165,6 +193,7 @@ def build_image(image_def: dict) -> dict:
         return {
             "success": True,
             "image_tag": image_tag,
+            "testing": context_data["testing"],
             "log": "Build skipped: An identical image with this tag already exists based on the content hash.\\n"
         }
     except docker.errors.ImageNotFound:
@@ -185,18 +214,18 @@ def build_image(image_def: dict) -> dict:
     try:
         # 3. Write files to temp directory
         dockerfile_path = os.path.join(temp_dir, "Dockerfile")
-        with open(dockerfile_path, "w", encoding="utf-8") as f:
+        with open(dockerfile_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(context_data["dockerfile"])
             
         dep_file_name = context_data.get("dependency_file_name")
         if dep_file_name:
             dep_file_path = os.path.join(temp_dir, dep_file_name)
-            with open(dep_file_path, "w", encoding="utf-8") as f:
+            with open(dep_file_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(context_data.get("dependency_file_content", ""))
             
         for extra_name, extra_content in context_data.get("extra_files", {}).items():
             extra_path = os.path.join(temp_dir, extra_name)
-            with open(extra_path, "w", encoding="utf-8") as f:
+            with open(extra_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(extra_content)
         
         # 4. Use Docker SDK to build
@@ -235,6 +264,7 @@ def build_image(image_def: dict) -> dict:
     return {
         "success": success,
         "image_tag": image_tag,
-        "log": build_log
+        "log": build_log,
+        "testing": context_data["testing"] if success else None,
     }
 

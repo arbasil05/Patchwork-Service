@@ -16,6 +16,7 @@ class PoolOut(BaseModel):
     total: int
     free: int
     occupied: int
+    quarantined: int = 0
     status: str = "active"
     is_default: bool = False
     created_at: str

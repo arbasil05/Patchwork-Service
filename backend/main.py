@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from services.request_limits import SubmissionBodyLimit
 
 # ---------------------------------------------------------------------------
 # Admin-specific CORS origins (tightly scoped)
@@ -32,7 +33,7 @@ class SplitCORSMiddleware(BaseHTTPMiddleware):
         if request.method == "OPTIONS":
             headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type, Authorization",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key",
                 "Access-Control-Max-Age": "600",
             }
             if is_admin_path:
@@ -78,6 +79,7 @@ app = FastAPI()
 
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(SplitCORSMiddleware)
+app.add_middleware(SubmissionBodyLimit)
 
 
 @app.get("/health")

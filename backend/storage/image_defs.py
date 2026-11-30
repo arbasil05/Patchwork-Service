@@ -4,6 +4,7 @@ import re
 import tempfile
 import logging
 from datetime import datetime, timezone
+from services.image_testing import get_testing_config
 
 # Resolve storage directory:
 #   1. Use PATCHWORK_STORAGE_DIR env var if set.
@@ -49,6 +50,7 @@ def validate_image_def(data: dict):
 
 def save_image_def(data: dict) -> dict:
     validate_image_def(data)
+    data = {**data, "testing": get_testing_config(data)}
     
     name = data["name"]
     file_path = get_file_path(name)
@@ -117,6 +119,7 @@ def update_image_def(name: str, updates: dict) -> dict:
     
     # Validate the merged data
     validate_image_def(merged_data)
+    merged_data["testing"] = get_testing_config(merged_data)
     
     now = datetime.now(timezone.utc).isoformat()
     merged_data["updated_at"] = now
@@ -155,7 +158,10 @@ def _atomic_write(file_path: str, data: dict):
 def _read_json_file(file_path: str) -> dict | None:
     try:
         with open(file_path, 'r') as f:
-            return json.load(f)
+            data = json.load(f)
+        # Enrich the API view of legacy definitions without rewriting files,
+        # changing existing tags/statuses, or claiming old images have these tools.
+        return {**data, "testing": get_testing_config(data)}
     except Exception as e:
         logging.error(f"Failed to read image definition from {file_path}: {e}")
         return None
